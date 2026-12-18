@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1797557543386,
+      "tag": "20261218013223_late_virginia_dare",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797557544595,
+      "tag": "20261218013224_batch_guard",
+      "breakpoints": true
+    }
+  ]
+}
