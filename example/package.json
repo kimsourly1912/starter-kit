@@ -1,0 +1,45 @@
+{
+  "name": "example",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#server/features/*": "./src/server/features/*/index.ts",
+    "#server/*": "./src/server/*.ts",
+    "#shared/*": "./src/shared/*.ts",
+    "#app/*": "./src/app/*.ts"
+  },
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "check": "vp check",
+    "lint": "vp lint",
+    "format": "vp fmt",
+    "postinstall": "void prepare",
+    "test": "vp build && vp test"
+  },
+  "dependencies": {
+    "@nuxt/ui": "4.13.3",
+    "hono": "^4.11.9",
+    "tailwindcss": "4.3.5",
+    "vue": "^3.5.30",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "^0.3.0",
+    "@void/vue": "1.18.1",
+    "typescript": "^6.0.3",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000",
+    "vite-plus": "1.11.0",
+    "void": "1.18.1"
+  },
+  "overrides": {
+    "vite": "$vite"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "onFail": "download"
+    }
+  }
+}

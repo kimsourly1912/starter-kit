@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Mondays: try the example on the newest Void, to see an upgrade coming.
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  example:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: example
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22"
+          cache: npm
+          cache-dependency-path: example/package-lock.json
+      - run: npm ci
+      - run: npx vp check
+      - run: npm test
+      - name: Kit-owned files match the template
+        run: node ../scripts/apply.mjs --check
+
+  newest-void:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    defaults:
+      run:
+        working-directory: example
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22"
+      - run: npm ci
+      - name: Install the newest Void
+        run: |
+          VERSION=$(npm view void version)
+          echo "Trying Void $VERSION"
+          npm install --save-exact "void@$VERSION" "@void/vue@$VERSION"
+      - run: npx void init
+      - run: npx vp check
+      - run: npm test
