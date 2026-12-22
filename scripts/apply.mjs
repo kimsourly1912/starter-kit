@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 // Adds the starter kit to a Void app. Run it in the app folder after `void init`.
 //
-//   node <kit>/scripts/apply.mjs <fullstack|backend|frontend> [--no-void] [--dry-run] [--skip-void-init]
+//   node <kit>/scripts/apply.mjs <fullstack|backend|frontend> [--no-void] [--dry-run] [--skip-void-init] [--strict]
 //   node <kit>/scripts/apply.mjs --check
 //
 // It never overwrites a file that exists. Run it again safely: it only adds what is missing.
 // --check compares the kit-owned files in this app with the kit and exits 1 when they differ.
+// --strict exits 1 when the script had to leave one of its own steps to you. CI uses it.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { findPackageJSON } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { extraPackages, files } from "./manifest.mjs";
 
 const KIT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -34,6 +36,7 @@ function parseArgs(argv) {
     noVoid: flags.has("--no-void"),
     dryRun: flags.has("--dry-run"),
     skipVoidInit: flags.has("--skip-void-init"),
+    strict: flags.has("--strict"),
     target: process.cwd(),
   };
 }
@@ -78,8 +81,27 @@ function render(input) {
   return result;
 }
 
+// Git on Windows may check files out with CRLF. The script compares and writes LF only.
+function readText(path) {
+  return readFileSync(path, "utf8").replaceAll("\r\n", "\n");
+}
+
 function readJson(path) {
-  return JSON.parse(readFileSync(path, "utf8"));
+  return JSON.parse(readText(path));
+}
+
+// Runs a command of a package installed in the app. It starts the package's own JS file with
+// this Node, because on Windows npx is npx.cmd and Node can't start a .cmd file without a shell.
+function runPackageBin(input) {
+  const { target, packageName, bin, args } = input;
+  const manifestPath = findPackageJSON(packageName, pathToFileURL(join(target, "package.json")));
+  const script = join(dirname(manifestPath), readJson(manifestPath).bin[bin]);
+  execFileSync(process.execPath, [script, ...args], { cwd: target, stdio: "pipe" });
+}
+
+function reasonOf(error) {
+  const output = `${error.stderr ?? ""}`.trim() || `${error.stdout ?? ""}`.trim() || error.message;
+  return output.split("\n").slice(-5).join("\n     ");
 }
 
 function writeFile(input) {
@@ -109,7 +131,7 @@ function detectType(input) {
     return undefined;
   }
   const match = /<!-- starter-kit v[\d.]+ \((fullstack|backend|frontend)\)/.exec(
-    readFileSync(agents, "utf8"),
+    readText(agents),
   );
   return match?.[1];
 }
@@ -129,9 +151,9 @@ function runCheck(input) {
   const isVoid = existsSync(join(target, "void.config.ts"));
   const different = [];
   for (const file of filesFor({ type, isVoid }).filter((f) => f.owner === "kit")) {
-    const kitText = readFileSync(join(TEMPLATE, file.path), "utf8");
+    const kitText = readText(join(TEMPLATE, file.path));
     const path = join(target, file.path);
-    if (!existsSync(path) || readFileSync(path, "utf8") !== kitText) {
+    if (!existsSync(path) || readText(path) !== kitText) {
       different.push(file.path);
     }
   }
@@ -153,7 +175,7 @@ function copyFiles(input) {
       log.kept(file.path);
       continue;
     }
-    const source = readFileSync(join(TEMPLATE, file.path), "utf8");
+    const source = readText(join(TEMPLATE, file.path));
     const content = file.path.endsWith(".md") ? render({ text: source, values, type }) : source;
     writeFile({ path: destination, content, dryRun });
     log.added(file.path);
@@ -163,12 +185,12 @@ function copyFiles(input) {
 function mergeAgents(input) {
   const { target, type, values, dryRun } = input;
   const path = join(target, "AGENTS.md");
-  const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
+  const existing = existsSync(path) ? readText(path) : "";
   if (existing.includes(KIT_MARKER)) {
     log.kept("AGENTS.md (kit block already there)");
     return;
   }
-  const block = render({ text: readFileSync(join(TEMPLATE, "AGENTS.kit.md"), "utf8"), values, type });
+  const block = render({ text: readText(join(TEMPLATE, "AGENTS.kit.md")), values, type });
   const content = existing.length > 0 ? `${existing.trimEnd()}\n\n${block}` : block;
   writeFile({ path, content, dryRun });
   log.patched("AGENTS.md", "added the kit block after Void's section");
@@ -178,7 +200,7 @@ function mergeAgents(input) {
 function ignoreGeneratedFiles(input) {
   const { target, dryRun } = input;
   const path = join(target, ".gitignore");
-  const existing = existsSync(path) ? readFileSync(path, "utf8") : "";
+  const existing = existsSync(path) ? readText(path) : "";
   const missing = ["auto-imports.d.ts", "components.d.ts"].filter(
     (name) => !existing.split("\n").includes(name),
   );
@@ -208,7 +230,7 @@ function patchText(input) {
     log.todo(`${file} is missing. ${manual}`);
     return;
   }
-  const text = readFileSync(path, "utf8");
+  const text = readText(path);
   if (text.includes(marker)) {
     return;
   }
@@ -250,7 +272,8 @@ const LINT_RULE = `    rules: {
           paths: [
             {
               name: "void/db",
-              message: "Only repositories and src/server/db/ import void/db. See docs/architecture.md.",
+              message:
+                "Only repositories and src/server/db/ import void/db. See docs/architecture.md.",
             },
           ],
         },
@@ -364,15 +387,20 @@ function addBatchGuardMigration(input) {
     return;
   }
   const manual =
-    "Run `void gen migration batch_guard` and paste the kit's template/snippets/batch-guard.sql into it.";
+    "Run `npx void gen migration batch_guard` and paste the kit's template/snippets/batch-guard.sql into it.";
   if (dryRun) {
     log.todo(`(dry run) ${manual}`);
     return;
   }
   try {
-    execFileSync("npx", ["void", "gen", "migration", "batch_guard"], { cwd: target, stdio: "pipe" });
-  } catch {
-    log.todo(manual);
+    runPackageBin({
+      target,
+      packageName: "void",
+      bin: "void",
+      args: ["gen", "migration", "batch_guard"],
+    });
+  } catch (error) {
+    log.todo(`${manual}\n     It failed here: ${reasonOf(error)}`);
     return;
   }
   const created = readdirSync(dir).find((name) => name.endsWith("_batch_guard.sql"));
@@ -380,13 +408,13 @@ function addBatchGuardMigration(input) {
     log.todo(manual);
     return;
   }
-  writeFileSync(join(dir, created), readFileSync(join(TEMPLATE, "snippets", "batch-guard.sql")));
+  writeFileSync(join(dir, created), readText(join(TEMPLATE, "snippets", "batch-guard.sql")));
   log.added(`db/migrations/${created}`);
 }
 
 function rerunVoidInit(input) {
   const { target, dryRun, skipVoidInit } = input;
-  const manual = "Run `void init` again so Void links its agent skills for Claude Code, then `vp check --fix`.";
+  const manual = "Run `npx void init` again so Void links its agent skills for Claude Code, then `npx vp check --fix`.";
   if (dryRun || skipVoidInit) {
     log.todo(manual);
     return;
@@ -394,15 +422,17 @@ function rerunVoidInit(input) {
   try {
     // prepare first: it writes .void/ for the new auth.ts, and init then copies Void's
     // tsconfig paths (with @auth-schema) into tsconfig.json.
-    execFileSync("npx", ["void", "prepare"], { cwd: target, stdio: "pipe" });
-    execFileSync("npx", ["void", "init"], { cwd: target, stdio: "pipe" });
+    runPackageBin({ target, packageName: "void", bin: "void", args: ["prepare"] });
+    runPackageBin({ target, packageName: "void", bin: "void", args: ["init"] });
     console.log("  ran      void prepare and void init (links Void's skills now that CLAUDE.md exists)");
-  } catch {
-    log.todo(manual);
+  } catch (error) {
+    log.todo(`${manual}\n     It failed here: ${reasonOf(error)}`);
   }
 }
 
 // Format what the script wrote, so the app passes `vp fmt` from the first commit.
+// Call it before patchViteConfig: vp loads vite.config.ts, and that patch adds an import of
+// @nuxt/ui, which isn't installed yet. The text that patch adds is already formatted.
 function formatWritten(input) {
   const { target, dryRun } = input;
   const files = written.filter((path) => /\.(ts|vue|md|json)$/.test(path));
@@ -410,10 +440,10 @@ function formatWritten(input) {
     return;
   }
   try {
-    execFileSync("npx", ["vp", "fmt", ...files], { cwd: target, stdio: "pipe" });
+    runPackageBin({ target, packageName: "vite-plus", bin: "vp", args: ["fmt", ...files] });
     console.log(`  ran      vp fmt on ${files.length} files`);
-  } catch {
-    log.todo("Run `vp fmt` to format the files the kit added.");
+  } catch (error) {
+    log.todo(`Run \`npx vp fmt\` to format the files the kit added.\n     It failed here: ${reasonOf(error)}`);
   }
 }
 
@@ -457,17 +487,20 @@ function main() {
   if (isVoid) {
     patchPackageJson({ target, voidVersion, dryRun });
     patchVoidConfig({ target, dryRun });
-    patchViteConfig({ target, type, dryRun });
     if (type !== "backend") {
       ignoreGeneratedFiles({ target, dryRun });
     }
     if (type !== "frontend") {
       addBatchGuardMigration({ target, dryRun });
     }
-    rerunVoidInit({ target, dryRun, skipVoidInit: args.skipVoidInit });
   }
 
   formatWritten({ target, dryRun });
+
+  if (isVoid) {
+    patchViteConfig({ target, type, dryRun });
+    rerunVoidInit({ target, dryRun, skipVoidInit: args.skipVoidInit });
+  }
 
   const steps = [];
   if (isVoid && extraPackages[type].length > 0) {
@@ -477,15 +510,20 @@ function main() {
     steps.push("Delete pages/ and remove @void/vue from package.json and vite.config.ts (API-only app).");
   }
   if (isVoid && type !== "frontend") {
-    steps.push("void db generate   (writes the auth tables migration)");
+    steps.push("npx void db generate   (writes the auth tables migration)");
   }
   steps.push(...todos);
   steps.push("Fill the TODOs in AGENTS.md and docs/current-state.md.");
   if (isVoid) {
-    steps.push("vp check --fix && vp check && npm test");
+    // One command per step: Windows PowerShell 5 doesn't know &&.
+    steps.push("npx vp check --fix", "npx vp check", "npm test");
   }
   console.log("\nNext steps:");
   steps.forEach((step, index) => console.log(`  ${index + 1}. ${step}`));
+  if (args.strict && todos.length > 0) {
+    console.error(`\n--strict: ${todos.length} step(s) of the script are left to do by hand.`);
+    process.exitCode = 1;
+  }
 }
 
 main();

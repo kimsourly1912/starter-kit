@@ -8,6 +8,9 @@ const SERVER = ["fullstack", "backend"];
 const UI = ["fullstack", "frontend"];
 
 export const files = [
+  // Git: the same line endings on Windows, macOS and Linux
+  { path: ".gitattributes", types: ALL, owner: "project" },
+
   // Docs
   { path: "docs/README.md", types: ALL, owner: "project" },
   { path: "docs/current-state.md", types: ALL, owner: "project" },
