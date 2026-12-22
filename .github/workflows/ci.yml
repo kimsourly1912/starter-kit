@@ -30,9 +30,6 @@ jobs:
           cache: npm
           cache-dependency-path: example/package-lock.json
       - run: npm ci
-      - name: TEMPORARY, how Git checked out the skill links
-        shell: bash
-        run: git config core.symlinks; ls -la .claude/skills; npx void init --tsconfig; ls -la .claude/skills; git status --short
       - run: npx vp check
       - run: npm test
       - name: Kit-owned files match the template
