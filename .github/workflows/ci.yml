@@ -14,7 +14,11 @@ permissions:
 jobs:
   example:
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: example
@@ -30,6 +34,57 @@ jobs:
       - run: npm test
       - name: Kit-owned files match the template
         run: node ../scripts/apply.mjs --check
+
+  # The README's "Start a new app" steps, on a fresh Void app. The folder name has a space
+  # because Windows user folders often do. Windows steps run in PowerShell unless they say bash.
+  new-app:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: my apps/my-app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: starter-kit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22"
+      - name: Create a Void app
+        working-directory: .
+        shell: bash
+        run: |
+          mkdir "my apps" && cd "my apps"
+          npx --yes create-void@1.18.1 my-app --framework vue --starter sqlite --deploy none --no-git
+      - name: Run the setup script
+        run: node ../../starter-kit/scripts/apply.mjs fullstack --strict
+      - name: The script's commands left their results
+        shell: bash
+        run: |
+          cmp db/migrations/*_batch_guard.sql ../../starter-kit/template/snippets/batch-guard.sql
+          test -f .claude/skills/void/SKILL.md
+          grep -q "@auth-schema" tsconfig.json
+      - name: Install the packages the script lists
+        shell: bash
+        run: |
+          npm install --save-exact $(node --input-type=module -e '
+            import { extraPackages } from "../../starter-kit/scripts/manifest.mjs";
+            console.log(extraPackages.fullstack.join(" "));
+          ')
+      - run: npx void db generate
+      # Void's sample page reads the database in the page, which the kit's layer rule refuses.
+      - name: Remove Void's sample page
+        shell: bash
+        run: rm pages/index.vue pages/index.server.ts
+      - run: npx vp check --fix
+      - run: npx vp check
+      - run: npm test
+      - name: Kit-owned files match the template
+        run: node ../../starter-kit/scripts/apply.mjs --check
 
   newest-void:
     if: github.event_name == 'schedule'
